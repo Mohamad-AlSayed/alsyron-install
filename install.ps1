@@ -15,20 +15,23 @@ if (-not ([Security.Principal.WindowsPrincipal]$id).IsInRole([Security.Principal
 if ($Code -notmatch '^xse_[a-f0-9]{32}$') { throw 'Give the install code from ALSYRON > Add server.' }
 if ($Base -notmatch '^https://[A-Za-z0-9.-]+$') { throw 'The platform address must be https://<name>.' }
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$f = Join-Path $env:TEMP 'alsyron-agent.exe'
-Write-Host 'Downloading ALSYRON agent...'
-Invoke-WebRequest -UseBasicParsing "$Base/dl/alsyron-agent-windows-amd64.exe" -OutFile $f
-$sums = (Invoke-WebRequest -UseBasicParsing $List).Content -split "`n"
-$sum = (Get-FileHash -Algorithm SHA256 -LiteralPath $f).Hash.ToLower()
-$hit = $sums | Where-Object { $_ -match "^$sum  alsyron-agent-windows-amd64\.exe( |$)" } | Select-Object -First 1
-if (-not $hit) {
-  Remove-Item $f -ErrorAction SilentlyContinue
-  throw "STOP: this agent ($sum) is not a signed ALSYRON release. Nothing was installed."
+# a folder of its own under Program Files: programs without administrator rights can't swap the file after the check
+$dir = Join-Path $env:ProgramFiles ('ALSYRON-setup-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $dir | Out-Null
+$f = Join-Path $dir 'alsyron-agent.exe'
+try {
+  Write-Host 'Downloading ALSYRON agent...'
+  Invoke-WebRequest -UseBasicParsing "$Base/dl/alsyron-agent-windows-amd64.exe" -OutFile $f
+  $sums = (Invoke-WebRequest -UseBasicParsing $List).Content -split "`n"
+  $sum = (Get-FileHash -Algorithm SHA256 -LiteralPath $f).Hash.ToLower()
+  $hit = $sums | Where-Object { $_ -match "^$sum  alsyron-agent-windows-amd64\.exe( |$)" } | Select-Object -First 1
+  if (-not $hit) { throw "STOP: this agent ($sum) is not a signed ALSYRON release. Nothing was installed." }
+  Write-Host "Checked: a signed ALSYRON release ($(($hit -split ' ')[3]))."
+  & $f enroll $Base $Code
+  if ($LASTEXITCODE -ne 0) { throw 'Enrollment failed.' }
+  & $f install
+} finally {
+  Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
 }
-Write-Host "Checked: a signed ALSYRON release ($(($hit -split ' ')[3]))."
-& $f enroll $Base $Code
-if ($LASTEXITCODE -ne 0) { throw 'Enrollment failed.' }
-& $f install
-Remove-Item $f -ErrorAction SilentlyContinue
 Write-Host ''
 Write-Host 'Done. This server will appear in ALSYRON in a few seconds.'
